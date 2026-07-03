@@ -11,6 +11,8 @@ import pandas as pd
 import streamlit as st
 
 import config
+from alert_service import check_pet_on_furniture
+from discord_service import send_discord_alert
 from model_loader import get_model_for_task
 
 
@@ -128,6 +130,23 @@ def _run_inference(model, image: PIL.Image.Image, confidence: float, task: str) 
 
         annotated = result.plot()[:, :, ::-1]  # BGR → RGB
         st.image(annotated, caption=f"{task} Result", width="stretch")
+
+    alerts = check_pet_on_furniture(result)
+    for msg in alerts:
+        st.warning(msg)
+
+    if alerts:
+        webhook_url = st.session_state.get("discord_webhook_url", "")
+        import io
+        import PIL.Image as _PIL
+        buf = io.BytesIO()
+        _PIL.fromarray(annotated).save(buf, format="JPEG", quality=85)
+        send_discord_alert(
+            webhook_url,
+            "\n".join(alerts),
+            image_bytes=buf.getvalue(),
+            cooldown=0,
+        )
 
     _display_results(result, task)
 

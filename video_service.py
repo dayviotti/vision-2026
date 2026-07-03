@@ -22,6 +22,8 @@ import streamlit as st
 import yt_dlp
 
 import config
+from alert_service import check_pet_on_furniture
+from discord_service import send_discord_alert, reset_cooldown
 from model_loader import get_model_for_task, load_fresh_model
 
 
@@ -263,10 +265,10 @@ def _process_frame(
     tracker: str | None,
     tracked_ids: set[int],
     class_tracked: dict[str, set[int]],
-) -> tuple[np.ndarray, int, dict[str, int]]:
+) -> tuple[np.ndarray, int, dict[str, int], list[str]]:
     """Run inference on a single frame.
 
-    Returns ``(annotated_frame, object_count, per_class_counts)``.
+    Returns ``(annotated_frame, object_count, per_class_counts, pet_alerts)``.
     """
     h_orig, w_orig = frame.shape[:2]
     w = config.VIDEO_DISPLAY_WIDTH
@@ -310,7 +312,9 @@ def _process_frame(
         len(tracked_ids) if enable_tracking else None,
         class_tracked if enable_tracking else None,
     )
-    return annotated, frame_obj_count, frame_class_counts
+
+    alerts = check_pet_on_furniture(result)
+    return annotated, frame_obj_count, frame_class_counts, alerts
 
 
 def _draw_overlay(
@@ -432,12 +436,17 @@ def _run_video_loop(
 
     metrics = _LiveMetrics(enable_tracking)
     st_frame = st.empty()
+    alert_ph = st.empty()
     tracked_ids: set[int] = set()
     class_tracked: dict[str, set[int]] = defaultdict(set)
     frame_num = 0
     processed = 0
     prev_time = time.time()
     last_bytes: bytes | None = None
+    alert_cooldown = 0  # frames remaining to keep last alert visible
+
+    reset_cooldown()
+    webhook_url = st.session_state.get("discord_webhook_url", "")
 
     try:
         while vid_cap.isOpened():
@@ -454,7 +463,7 @@ def _run_video_loop(
 
             processed += 1
 
-            annotated, obj_count, cls_counts = _process_frame(
+            annotated, obj_count, cls_counts, alerts = _process_frame(
                 model,
                 frame,
                 confidence,
@@ -463,6 +472,20 @@ def _run_video_loop(
                 tracked_ids,
                 class_tracked,
             )
+
+            if alerts:
+                alert_ph.warning("\n\n".join(alerts))
+                if alert_cooldown == 0:
+                    send_discord_alert(
+                        webhook_url,
+                        "\n".join(alerts),
+                        image_bytes=last_bytes,
+                    )
+                alert_cooldown = 30
+            elif alert_cooldown > 0:
+                alert_cooldown -= 1
+            else:
+                alert_ph.empty()
 
             last_bytes = _frame_to_bytes(annotated)
             st_frame.image(last_bytes, width="stretch")
@@ -576,7 +599,7 @@ def _run_multi_video_loop(
                         )
                     continue
 
-                annotated, obj_count, cls_counts = _process_frame(
+                annotated, obj_count, cls_counts, _alerts = _process_frame(
                     models[i],
                     frame,
                     confidence,

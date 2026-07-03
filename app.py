@@ -56,6 +56,17 @@ with st.sidebar:
         / 100.0
     )
 
+    st.markdown("---")
+
+    # 5️⃣  Discord alerts ─────────────────────────────────────────────────────
+    st.markdown("**🔔 Discord Alerts**")
+    st.text_input(
+        "Webhook URL",
+        placeholder="https://discord.com/api/webhooks/...",
+        key="discord_webhook_url",
+        help="Paste your Discord channel webhook URL to receive pet alerts.",
+    )
+
 # ── Main content ──────────────────────────────────────────────────────────────
 st.title(config.APP_TITLE)
 st.markdown(f"*{config.APP_DESCRIPTION}*")
